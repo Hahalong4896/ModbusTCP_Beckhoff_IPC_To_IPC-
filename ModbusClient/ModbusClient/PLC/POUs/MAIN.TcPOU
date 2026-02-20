@@ -1,0 +1,455 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.12">
+  <POU Name="MAIN" Id="{a28e3872-165c-43ce-9ba5-a739d4763cc0}" SpecialFunc="None">
+    <Declaration><![CDATA[PROGRAM MAIN
+VAR
+	(*
+================================================================================
+  FIXED MODBUS TCP CLIENT — Proper Rising Edge Handling
+  Problem: FBs need a clean FALSE → TRUE transition on bExecute.
+  Fix: Add a RESET step before each EXECUTE step.
+================================================================================
+*)
+
+    // Connection
+    sServerIP       : STRING(15) := '192.168.12.13';
+    nServerPort     : UINT       := 502;
+    nUnitID         : BYTE       := 255;
+    // FC01 — Read Coils
+    fbReadCoils     : FB_MBReadCoils;
+    bRC_Execute     : BOOL;
+    bRC_Busy        : BOOL;
+    bRC_Error       : BOOL;
+    nRC_ErrID       : UDINT;
+    nRC_cbRead      : UDINT;
+    arrReadCoils    : ARRAY[0..3] OF BYTE;
+	nReadCoilQuantity : WORD := 32 ;
+	nReadCoilAddr  : WORD := 16#8000;
+	
+	
+    // FC03 — Read Holding Registers
+    fbReadRegs      : FB_MBReadRegs;
+    bRR_Execute     : BOOL;
+    bRR_Busy        : BOOL;
+    bRR_Error       : BOOL;
+    nRR_ErrID       : UDINT;
+    arrReadRegs     : ARRAY[0..19] OF WORD;
+	ReadRegsQuantity : WORD := 20 ;
+	nReadRegsAddr  : WORD := 16#8000;
+    // FC05 — Write Single Coil
+    fbWriteSingleCoil : FB_MBWriteSingleCoil;
+    bWSC_Execute    : BOOL;
+    bWSC_Busy       : BOOL;
+    bWSC_Error      : BOOL;
+    nWSC_ErrID      : UDINT;
+    nWriteSingleCoilValue : WORD;
+    nWriteSingleCoilAddr  : WORD := 16#8064;
+    // FC06 — Write Single Register
+    fbWriteSingleReg : FB_MBWriteSingleReg;
+    bWSR_Execute    : BOOL;
+    bWSR_Busy       : BOOL;
+    bWSR_Error      : BOOL;
+    nWSR_ErrID      : UDINT;
+    nWriteRegValue  : WORD := 0;
+    nWriteRegAddr   : WORD := 16#8064;
+    // FC15 — Write Multiple Coils
+    fbWriteCoils    : FB_MBWriteCoils;
+    bWC_Execute     : BOOL;
+    bWC_Busy        : BOOL;
+    bWC_Error       : BOOL;
+    nWC_ErrID       : UDINT;
+    arrWriteCoils   : ARRAY[0..3] OF BYTE;
+	nWriteCoilQuantity : Word := 10; 
+	nWriteCoilAddr  : WORD := 16#8010;
+    // FC16 — Write Multiple Registers
+    fbWriteRegs     : FB_MBWriteRegs;
+    bWR_Execute     : BOOL;
+    bWR_Busy        : BOOL;
+    bWR_Error       : BOOL;
+    nWR_ErrID       : UDINT;
+    arrWriteRegs    : ARRAY[0..9] OF WORD;
+	nWriteRegsQuantity :  WORD := 10; 
+	nWriteRegsAddr	: WORD := 16#8010;
+    // FC23 — Read/Write Multiple Registers
+    fbReadWriteRegs : FB_MBReadWriteRegs;
+    bRW_Execute     : BOOL;
+    bRW_Busy        : BOOL;
+    bRW_Error       : BOOL;
+    nRW_ErrID       : UDINT;
+    arrRW_ReadBuf   : ARRAY[0..9] OF WORD;
+    arrRW_WriteBuf  : ARRAY[0..4] OF WORD;
+	nRW_ReadQuantity :  WORD := 10; 
+	nRW_ReadAddr	: WORD := 16#8000;
+	nRW_WriteQuantity :  WORD := 5; 
+	nRW_WriteAddr	: WORD := 16#8030;
+	
+	
+    // FC08 — Diagnostic
+    fbDiagnose      : FB_MBDiagnose;
+    bDG_Execute     : BOOL;
+    bDG_Busy        : BOOL;
+    bDG_Error       : BOOL;
+    nDG_ErrID       : UDINT;
+    nDG_SubFunc     : WORD := 0;
+    nDG_DataIn      : WORD := 16#1234;
+    nDG_DataOut     : WORD;
+    // Parsed data from server
+    bRemoteMachineReady     : BOOL;
+    bRemoteCycleRunning     : BOOL;
+    bRemoteAlarmActive      : BOOL;
+    bRemoteDoorClosed       : BOOL;
+    bRemotePartPresent      : BOOL;
+    bRemoteHomePosition     : BOOL;
+    bRemoteAutoMode         : BOOL;
+    bRemoteEstopActive      : BOOL;
+    bRemoteMotorOn          : BOOL;
+    bRemoteConveyorRunning  : BOOL;
+    nRemoteMachineState     : UINT;
+    nRemotePartCount        : UINT;
+    nRemoteCycleTime        : UINT;
+    nRemoteAlarmCode        : UINT;
+    nRemoteRecipe           : UINT;
+    nRemoteSpeed            : UINT;
+    nRemoteTemperature      : UINT;
+    nRemotePressure         : UINT;
+    nRemoteTarget           : UINT;
+    nRemoteGoodParts        : UINT;
+    nRemoteHeartbeat        : UINT;
+    nRemoteServerStatus     : UINT;
+    // State machine
+    nStep           : INT := 0;
+    tPollTimer      : TON;
+    nPollInterval   : TIME := T#200MS;
+    bServerOnline   : BOOL;
+    nCommErrors     : UDINT;
+    // Write command triggers
+    bCmdWriteSingleCoil     : BOOL;
+    bCmdWriteSingleReg      : BOOL;
+    bCmdWriteMultiCoils     : BOOL;
+    bCmdWriteMultiRegs      : BOOL;
+    bCmdReadWriteRegs       : BOOL;
+    bCmdDiagnose            : BOOL;
+	
+	
+	
+	//
+	TestOnTMR : TON ;
+	TestOffTMR : TON ;
+	
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[ModbusClient();]]></ST>
+    </Implementation>
+    <Action Name="ModbusClient" Id="{16ee2dda-74b0-4296-8550-4c0a15a041bb}">
+      <Implementation>
+        <ST><![CDATA[// ═══════════════════════════════════════════════
+// IMPORTANT: Call ALL FBs every cycle with current execute state.
+// This ensures proper internal state management.
+// ═══════════════════════════════════════════════
+fbReadCoils(
+    sIPAddr     := sServerIP,
+    nTCPPort    := nServerPort,
+    nUnitID     := nUnitID,
+    nQuantity   := nReadCoilQuantity,
+    nMBAddr     := nReadCoilAddr,
+    cbLength    := SIZEOF(arrReadCoils),
+    pDestAddr   := ADR(arrReadCoils),
+    bExecute    := bRC_Execute,
+    bBusy       => bRC_Busy,
+    bError      => bRC_Error,
+    nErrId      => nRC_ErrID,
+    cbRead      => nRC_cbRead
+);
+fbReadRegs(
+    sIPAddr     := sServerIP,
+    nTCPPort    := nServerPort,
+    nUnitID     := nUnitID,
+    nQuantity   := ReadRegsQuantity,
+    nMBAddr     := nReadRegsAddr,
+    cbLength    := SIZEOF(arrReadRegs),
+    pDestAddr   := ADR(arrReadRegs),
+    bExecute    := bRR_Execute,
+    bBusy       => bRR_Busy,
+    bError      => bRR_Error,
+    nErrId      => nRR_ErrID
+);
+fbWriteSingleCoil(
+    sIPAddr     := sServerIP,
+    nTCPPort    := nServerPort,
+    nUnitID     := nUnitID,
+    nMBAddr     := nWriteSingleCoilAddr,
+    nValue      := nWriteSingleCoilValue,// 16#FF00 = On, 16#0000 = Off
+    bExecute    := bWSC_Execute,
+    bBusy       => bWSC_Busy,
+    bError      => bWSC_Error,
+    nErrId      => nWSC_ErrID
+);
+fbWriteSingleReg(
+    sIPAddr     := sServerIP,
+    nTCPPort    := nServerPort,
+    nUnitID     := nUnitID,
+    nMBAddr     := nWriteRegAddr,
+    nValue      := nWriteRegValue,
+    bExecute    := bWSR_Execute,
+    bBusy       => bWSR_Busy,
+    bError      => bWSR_Error,
+    nErrId      => nWSR_ErrID
+);
+fbWriteCoils(
+    sIPAddr     := sServerIP,
+    nTCPPort    := nServerPort,
+    nUnitID     := nUnitID,
+    nQuantity   := nWriteCoilQuantity,
+    nMBAddr     := nWriteCoilAddr,
+    cbLength    := SIZEOF(arrWriteCoils),
+    pSrcAddr    := ADR(arrWriteCoils),
+    bExecute    := bWC_Execute,
+    bBusy       => bWC_Busy,
+    bError      => bWC_Error,
+    nErrId      => nWC_ErrID
+);
+fbWriteRegs(
+    sIPAddr     := sServerIP,
+    nTCPPort    := nServerPort,
+    nUnitID     := nUnitID,
+    nQuantity   := nWriteRegsQuantity,
+    nMBAddr     := nWriteRegsAddr,
+    cbLength    := SIZEOF(arrWriteRegs),
+    pSrcAddr    := ADR(arrWriteRegs),
+    bExecute    := bWR_Execute,
+    bBusy       => bWR_Busy,
+    bError      => bWR_Error,
+    nErrId      => nWR_ErrID
+);
+fbReadWriteRegs(
+    sIPAddr         := sServerIP,
+    nTCPPort        := nServerPort,
+    nUnitID         := nUnitID,
+  	nReadQuantity	:= nRW_ReadQuantity,
+	nMBReadAddr		:= nRW_ReadAddr,
+	nWriteQuantity	:= nRW_WriteQuantity,
+	nMBWriteAddr	:= nRW_WriteAddr,
+	cbDestLength	:= SIZEOF(arrRW_ReadBuf),
+	pDestAddr		:= ADR(arrRW_ReadBuf),
+	cbSrcLength		:= SIZEOF(arrRW_WriteBuf),
+	pSrcAddr		:= ADR(arrRW_WriteBuf),   
+    bExecute        := bRW_Execute,
+	tTimeout		:= T#1S,
+    bBusy           => bRW_Busy,
+    bError          => bRW_Error,
+    nErrId          => nRW_ErrID
+);
+fbDiagnose(
+    sIPAddr     := sServerIP,
+    nTCPPort    := nServerPort,
+    nUnitID     := nUnitID,
+    nSubFnc    	:= nDG_SubFunc,
+	nWriteData	:= ,
+    bExecute    := bDG_Execute,
+    bBusy       => bDG_Busy,
+    bError      => bDG_Error,
+    nErrId      => nDG_ErrID,
+    nReadData 	=> nDG_DataOut
+);
+// ═══════════════════════════════════════════════
+// STATE MACHINE — with proper rising edge reset
+// ═══════════════════════════════════════════════
+tPollTimer(IN := NOT tPollTimer.Q, PT := nPollInterval);
+CASE nStep OF
+// ─────────────────────────────────────────
+// STEP 0: WAIT FOR POLL TIMER
+// ─────────────────────────────────────────
+0:
+    // All execute signals must be FALSE here (reset state)
+    bRC_Execute  := FALSE;
+    bRR_Execute  := FALSE;
+    bWSC_Execute := FALSE;
+    bWSR_Execute := FALSE;
+    bWC_Execute  := FALSE;
+    bWR_Execute  := FALSE;
+    bRW_Execute  := FALSE;
+    bDG_Execute  := FALSE;
+    IF tPollTimer.Q THEN
+        nStep := 1;     // Go to FC01 rising edge
+    END_IF
+// ─────────────────────────────────────────
+// STEP 1: FC01 — SET EXECUTE (rising edge)
+// ─────────────────────────────────────────
+1:
+    bRC_Execute := TRUE;
+    nStep := 2;
+// ─────────────────────────────────────────
+// STEP 2: FC01 — WAIT FOR COMPLETION
+// ─────────────────────────────────────────
+2:
+    IF NOT bRC_Busy THEN
+        bRC_Execute := FALSE;       // Reset for next time
+        IF NOT bRC_Error THEN
+            // Parse coils
+            bRemoteMachineReady    := arrReadCoils[0].0;
+            bRemoteCycleRunning    := arrReadCoils[0].1;
+            bRemoteAlarmActive     := arrReadCoils[0].2;
+            bRemoteDoorClosed      := arrReadCoils[0].3;
+            bRemotePartPresent     := arrReadCoils[0].4;
+            bRemoteHomePosition    := arrReadCoils[0].5;
+            bRemoteAutoMode        := arrReadCoils[0].6;
+            bRemoteEstopActive     := arrReadCoils[0].7;
+            bRemoteMotorOn         := arrReadCoils[1].1;
+            bRemoteConveyorRunning := arrReadCoils[1].2;
+        ELSE
+            nCommErrors := nCommErrors + 1;
+        END_IF
+        nStep := 3;     // Go to FC03 rising edge
+    END_IF
+// ─────────────────────────────────────────
+// STEP 3: FC03 — SET EXECUTE (rising edge)
+// ─────────────────────────────────────────
+3:
+    bRR_Execute := TRUE;
+    nStep := 4;
+// ─────────────────────────────────────────
+// STEP 4: FC03 — WAIT FOR COMPLETION
+// ─────────────────────────────────────────
+4:
+    IF NOT bRR_Busy THEN
+        bRR_Execute := FALSE;       // Reset for next time
+        IF NOT bRR_Error THEN
+            // Parse registers
+            nRemoteMachineState  := WORD_TO_UINT(arrReadRegs[0]);
+            nRemotePartCount     := WORD_TO_UINT(arrReadRegs[1]);
+            nRemoteCycleTime     := WORD_TO_UINT(arrReadRegs[2]);
+            nRemoteAlarmCode     := WORD_TO_UINT(arrReadRegs[3]);
+            nRemoteRecipe        := WORD_TO_UINT(arrReadRegs[4]);
+            nRemoteSpeed         := WORD_TO_UINT(arrReadRegs[5]);
+            nRemoteTemperature   := WORD_TO_UINT(arrReadRegs[6]);
+            nRemotePressure      := WORD_TO_UINT(arrReadRegs[7]);
+            nRemoteTarget        := WORD_TO_UINT(arrReadRegs[8]);
+            nRemoteGoodParts     := WORD_TO_UINT(arrReadRegs[9]);
+            nRemoteHeartbeat     := WORD_TO_UINT(arrReadRegs[10]);
+            nRemoteServerStatus  := WORD_TO_UINT(arrReadRegs[11]);
+            bServerOnline := TRUE;
+        ELSE
+            bServerOnline := FALSE;
+            nCommErrors := nCommErrors + 1;
+        END_IF
+        // Check for pending write commands
+        IF bCmdWriteSingleCoil THEN
+            nStep := 10;
+        ELSIF bCmdWriteSingleReg THEN
+            nStep := 12;
+        ELSIF bCmdWriteMultiCoils THEN
+            nStep := 14;
+        ELSIF bCmdWriteMultiRegs THEN
+            nStep := 16;
+        ELSIF bCmdReadWriteRegs THEN
+            nStep := 18;
+        ELSIF bCmdDiagnose THEN
+            nStep := 20;
+        ELSE
+            nStep := 0;    // No writes, back to idle
+        END_IF
+    END_IF
+// ═════════════════════════════════════════
+// FC05 — WRITE SINGLE COIL
+// ═════════════════════════════════════════
+10: // Set execute (rising edge)
+    bWSC_Execute := TRUE;
+    nStep := 11;
+11: // Wait for completion
+    IF NOT bWSC_Busy THEN
+        bWSC_Execute := FALSE;
+        bCmdWriteSingleCoil := FALSE;
+        IF bWSC_Error THEN nCommErrors := nCommErrors + 1; END_IF
+        nStep := 0;
+    END_IF
+// ═════════════════════════════════════════
+// FC06 — WRITE SINGLE REGISTER
+// ═════════════════════════════════════════
+12: // Set execute (rising edge)
+    bWSR_Execute := TRUE;
+    nStep := 13;
+13: // Wait for completion
+    IF NOT bWSR_Busy THEN
+        bWSR_Execute := FALSE;
+        bCmdWriteSingleReg := FALSE;
+        IF bWSR_Error THEN nCommErrors := nCommErrors + 1; END_IF
+        nStep := 0;
+    END_IF
+// ═════════════════════════════════════════
+// FC15 — WRITE MULTIPLE COILS
+// ═════════════════════════════════════════
+14: // Set execute (rising edge)
+    bWC_Execute := TRUE;
+    nStep := 15;
+15: // Wait for completion
+    IF NOT bWC_Busy THEN
+        bWC_Execute := FALSE;
+        bCmdWriteMultiCoils := FALSE;
+        IF bWC_Error THEN nCommErrors := nCommErrors + 1; END_IF
+        nStep := 0;
+    END_IF
+// ═════════════════════════════════════════
+// FC16 — WRITE MULTIPLE REGISTERS
+// ═════════════════════════════════════════
+16: // Set execute (rising edge)
+    bWR_Execute := TRUE;
+    nStep := 17;
+17: // Wait for completion
+    IF NOT bWR_Busy THEN
+        bWR_Execute := FALSE;
+        bCmdWriteMultiRegs := FALSE;
+        IF bWR_Error THEN nCommErrors := nCommErrors + 1; END_IF
+        nStep := 0;
+    END_IF
+// ═════════════════════════════════════════
+// FC23 — READ/WRITE MULTIPLE REGISTERS
+// ═════════════════════════════════════════
+18: // Set execute (rising edge)
+    bRW_Execute := TRUE;
+    nStep := 19;
+19: // Wait for completion
+    IF NOT bRW_Busy THEN
+        bRW_Execute := FALSE;
+        bCmdReadWriteRegs := FALSE;
+        IF NOT bRW_Error THEN
+            nRemoteMachineState := WORD_TO_UINT(arrRW_ReadBuf[0]);
+            nRemotePartCount    := WORD_TO_UINT(arrRW_ReadBuf[1]);
+        ELSE
+            nCommErrors := nCommErrors + 1;
+        END_IF
+        nStep := 0;
+    END_IF
+// ═════════════════════════════════════════
+// FC08 — DIAGNOSTIC
+// ═════════════════════════════════════════
+20: // Set execute (rising edge)
+    bDG_Execute := TRUE;
+    nStep := 21;
+21: // Wait for completion
+    IF NOT bDG_Busy THEN
+        bDG_Execute := FALSE;
+        bCmdDiagnose := FALSE;
+        IF NOT bDG_Error THEN
+            bServerOnline := (nDG_DataOut = nDG_DataIn);
+        ELSE
+            bServerOnline := FALSE;
+            nCommErrors := nCommErrors + 1;
+        END_IF
+        nStep := 0;
+    END_IF
+END_CASE
+]]></ST>
+      </Implementation>
+    </Action>
+    <LineIds Name="MAIN">
+      <LineId Id="749" Count="0" />
+    </LineIds>
+    <LineIds Name="MAIN.ModbusClient">
+      <LineId Id="2" Count="101" />
+      <LineId Id="298" Count="0" />
+      <LineId Id="105" Count="192" />
+      <LineId Id="1" Count="0" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

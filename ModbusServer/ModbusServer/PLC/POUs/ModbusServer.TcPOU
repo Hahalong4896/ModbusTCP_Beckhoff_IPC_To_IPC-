@@ -1,0 +1,168 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.12">
+  <POU Name="ModbusServer" Id="{f873ee6f-c20e-4d2d-8650-f7bc7b5c7f02}" SpecialFunc="None">
+    <Declaration><![CDATA[PROGRAM ModbusServer
+VAR
+	IniStart : BOOL ;
+	// ============================================
+    // YOUR APPLICATION SIGNALS (BOOL)
+    // These are the signals you want to expose
+    // ============================================
+    bMachineReady       : BOOL;
+    bCycleRunning       : BOOL;
+    bAlarmActive        : BOOL;
+    bDoorClosed         : BOOL;
+    bPartPresent        : BOOL;
+    bHomePosition       : BOOL;
+    bAutoMode           : BOOL;
+    bEstopActive        : BOOL;
+	 bMotorOn            : BOOL;
+    bConveyorRunning    : BOOL;
+	
+	
+	  // ============================================
+    // YOUR APPLICATION SIGNALS (UINT / WORD)
+    // ============================================
+    nMachineState       : UINT;
+    nPartCount          : UINT;
+    nCycleTime_ms       : UINT;
+    nAlarmCode          : UINT;
+    nRecipeNumber       : UINT;
+    nCurrentSpeed       : UINT;
+    nTemperature        : UINT;
+    nPressure           : UINT;
+    nProductionTarget   : UINT;
+    nGoodPartCount      : UINT;
+	
+	
+	 // ============================================
+    // VALUES WRITTEN BY CLIENT (Client -> Server)
+    // Client writes to mb_Output_Coils / mb_Output_Registers
+    // Server reads them here
+    // ============================================
+    bRemoteStart        : BOOL;     // Client command: start
+    bRemoteStop         : BOOL;     // Client command: stop  
+    bRemoteReset        : BOOL;     // Client command: reset alarm
+    nRemoteRecipe       : UINT;     // Client sets recipe number
+    nRemoteTarget       : UINT;     // Client sets production target
+	
+	 // ============================================
+    // DIAGNOSTICS
+    // ============================================
+    nHeartbeat          : UINT;     // Increments every cycle
+    nServerStatus       : UINT;     // 1 = running
+	
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[// ================================================================
+// MODBUS TCP SERVER - DATA MAPPING
+// ================================================================
+// TF6250 server runs as background service.
+// This program maps your PLC variables to the GVL arrays.
+// QModMaster / Client reads from address 0x8000 (32768 decimal)
+// ================================================================
+// ================================================================
+// SECTION A: WRITE BOOL SIGNALS TO MODBUS COILS
+// ================================================================
+// Client reads these with FC01 (Read Coils) at address 0x8000+
+// mb_Input_Coils[0] = address 0x8000, [1] = 0x8001, etc.
+// ================================================================
+GVL.mb_Output_Coils[0]  := bMachineReady;
+GVL.mb_Output_Coils[1]  := bCycleRunning;
+GVL.mb_Output_Coils[2]  := bAlarmActive;
+GVL.mb_Output_Coils[3]  := bDoorClosed;
+GVL.mb_Output_Coils[4]  := bPartPresent;
+GVL.mb_Output_Coils[5]  := bHomePosition;
+GVL.mb_Output_Coils[6]  := bAutoMode;
+GVL.mb_Output_Coils[7]  := bEstopActive;
+GVL.mb_Output_Coils[8]  := bMotorOn;
+GVL.mb_Output_Coils[9]  := bConveyorRunning;
+
+// ================================================================
+// SECTION B: WRITE UINT/WORD SIGNALS TO MODBUS REGISTERS
+// ================================================================
+// Client reads these with FC03 (Read Holding Regs) at 0x8000+
+// mb_Input_Registers[0] = address 0x8000, [1] = 0x8001, etc.
+// ================================================================
+GVL.mb_Output_Registers[0]  := UINT_TO_WORD(nMachineState);
+GVL.mb_Output_Registers[1]  := UINT_TO_WORD(nPartCount);
+GVL.mb_Output_Registers[2]  := UINT_TO_WORD(nCycleTime_ms);
+GVL.mb_Output_Registers[3]  := UINT_TO_WORD(nAlarmCode);
+GVL.mb_Output_Registers[4]  := UINT_TO_WORD(nRecipeNumber);
+GVL.mb_Output_Registers[5]  := UINT_TO_WORD(nCurrentSpeed);
+GVL.mb_Output_Registers[6]  := UINT_TO_WORD(nTemperature);
+GVL.mb_Output_Registers[7]  := UINT_TO_WORD(nPressure);
+GVL.mb_Output_Registers[8]  := UINT_TO_WORD(nProductionTarget);
+GVL.mb_Output_Registers[9]  := UINT_TO_WORD(nGoodPartCount);
+// Diagnostics in registers 10-11
+GVL.mb_Output_Registers[10] := UINT_TO_WORD(nHeartbeat);
+GVL.mb_Output_Registers[11] := UINT_TO_WORD(nServerStatus);
+// ================================================================
+// SECTION C: READ VALUES WRITTEN BY CLIENT
+// ================================================================
+// Client writes to mb_Output_Coils with FC05/FC15 at 0x8000+
+// Client writes to mb_Output_Registers with FC06/FC16 at 0x8000+
+// ================================================================
+// Read BOOL commands from client
+bRemoteStart := GVL.mb_Output_Coils[0];
+bRemoteStop  := GVL.mb_Output_Coils[1];
+bRemoteReset := GVL.mb_Output_Coils[2];
+// Read UINT values from client
+nRemoteRecipe := WORD_TO_UINT(GVL.mb_Output_Registers[0]);
+nRemoteTarget := WORD_TO_UINT(GVL.mb_Output_Registers[1]);
+// ================================================================
+// SECTION D: HEARTBEAT (proves server is alive)
+// ================================================================
+nHeartbeat := nHeartbeat + 1;
+IF nHeartbeat > 65000 THEN
+    nHeartbeat := 0;
+END_IF
+nServerStatus := 1;  // 1 = server running
+
+// ================================================================
+// SECTION E: TEST VALUES (Remove after testing!)
+// ================================================================
+// These are dummy values so you can verify the connection works.
+// Delete this section once you connect to your real process.
+// ================================================================
+IF IniStart=FALSE THEN
+bMachineReady    := TRUE;
+bCycleRunning    := TRUE;
+bAlarmActive     := FALSE;
+bDoorClosed      := TRUE;
+bPartPresent     := TRUE;
+bHomePosition    := TRUE;
+bAutoMode        := TRUE;
+bEstopActive     := FALSE;
+bMotorOn         := TRUE;
+bConveyorRunning := TRUE;
+nMachineState    := 2;       // Running
+nPartCount       := 1234;
+nCycleTime_ms    := 500;
+nAlarmCode       := 0;
+nRecipeNumber    := 5;
+nCurrentSpeed    := 100;
+nTemperature     := 250;     // 25.0 deg (x10)
+nPressure        := 1013;    // 101.3 kPa (x10)
+nProductionTarget:= 5000;
+nGoodPartCount   := 1200;
+IniStart := TRUE ;
+
+END_IF]]></ST>
+    </Implementation>
+    <LineIds Name="ModbusServer">
+      <LineId Id="54" Count="21" />
+      <LineId Id="5" Count="0" />
+      <LineId Id="77" Count="39" />
+      <LineId Id="76" Count="0" />
+      <LineId Id="118" Count="6" />
+      <LineId Id="196" Count="0" />
+      <LineId Id="125" Count="18" />
+      <LineId Id="117" Count="0" />
+      <LineId Id="197" Count="0" />
+      <LineId Id="199" Count="0" />
+      <LineId Id="198" Count="0" />
+    </LineIds>
+  </POU>
+</TcPlcObject>

@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.12">
+  <GVL Name="GVL" Id="{910d2007-cae5-4e33-b1c0-79afaa344e37}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL
+// Server, default GVL declaration
+mb_Input_Coils : ARRAY [0..255] OF BOOL ;
+mb_Output_Coils  : ARRAY [0..255] OF BOOL ;
+mb_Input_Registers : ARRAY [0..255] OF WORD ;
+mb_Output_Registers  : ARRAY [0..255] OF WORD ;	
+
+END_VAR]]></Declaration>
+  </GVL>
+</TcPlcObject>
