@@ -1,0 +1,39 @@
+# ============================================
+# .gitignore for TwinCAT / Beckhoff Projects
+# ============================================
+
+# TwinCAT Boot folders (build output)
+_Boot/
+
+# TwinCAT Compile Info
+_CompileInfo/
+
+# TwinCAT Libraries (downloaded automatically)
+_Libraries/
+
+# Visual Studio folders
+.vs/
+bin/
+obj/
+
+# Visual Studio user files
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# TwinCAT backup files
+*.tsproj.bak
+*.tclrs
+
+# NuGet
+packages/
+*.nupkg
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Logs
+*.log
+Logs/
